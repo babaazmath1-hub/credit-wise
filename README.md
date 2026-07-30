@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 ﻿# 💳 CreditWise – Intelligent Loan Approval System
 
 An AI-powered loan approval system that predicts whether a loan application should be approved based on applicant details using Machine Learning. CreditWise helps banks and financial institutions automate loan eligibility assessment, reduce manual effort, and improve decision-making.
@@ -246,3 +247,6 @@ This project is licensed under the MIT License.
 ---
 
 ### Made with ❤️ using Python, Machine Learning, and Streamlit.
+=======
+# credit-wise
+>>>>>>> 5132f94342a0ff079f2482f531d6b55f03cbd72e
