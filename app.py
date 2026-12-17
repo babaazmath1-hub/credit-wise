@@ -1,355 +1,441 @@
-import streamlit as st
-import pandas as pd
-import numpy as np
-import plotly.express as px
-import plotly.graph_objects as go
-import seaborn as sns
-import matplotlib.pyplot as plt
-
-from sklearn.compose import ColumnTransformer
-from sklearn.pipeline import Pipeline
-from sklearn.impute import SimpleImputer
-from sklearn.preprocessing import OneHotEncoder, StandardScaler
-from sklearn.model_selection import train_test_split
-from sklearn.linear_model import LogisticRegression
-from sklearn.neighbors import KNeighborsClassifier
-from sklearn.naive_bayes import GaussianNB
-from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score, confusion_matrix, classification_report
 import os
-import glob
-import joblib
-
-st.set_page_config(page_title="Credit Wise - Loan Explorer & Model", layout="wide")
-
-@st.cache_data
-def load_data(path="loan_approval_data.csv"):
-    df = pd.read_csv(path)
-    # Normalize column names (strip whitespace)
-    df.columns = [c.strip() for c in df.columns]
-    return df
-
-@st.cache_data
-def preprocess_target(df, target='Loan_Approved'):
-    if df[target].dtype == 'O':
-        df[target] = df[target].map({'No': 0, 'Yes': 1})
-    return df
-
-@st.cache_data
-def get_feature_lists(df, target='Loan_Approved'):
-    cat_cols = df.select_dtypes(include=['object']).columns.tolist()
-    if target in cat_cols:
-        cat_cols.remove(target)
-    num_cols = df.select_dtypes(include=['number']).columns.tolist()
-    if target in num_cols:
-        num_cols.remove(target)
-    return num_cols, cat_cols
-
-@st.cache_data
-def build_preprocessor(num_cols, cat_cols):
-    num_pipeline = Pipeline([
-        ('imputer', SimpleImputer(strategy='mean')),
-        ('scaler', StandardScaler())
-    ])
-
-    cat_pipeline = Pipeline([
-        ('imputer', SimpleImputer(strategy='most_frequent')),
-        ('ohe', OneHotEncoder(handle_unknown='ignore', sparse=False))
-    ])
-
-    preprocessor = ColumnTransformer([
-        ('num', num_pipeline, num_cols),
-        ('cat', cat_pipeline, cat_cols)
-    ], remainder='drop')
-
-    return preprocessor
-
-# Load and prepare data
-raw_df = load_data()
-raw_df = preprocess_target(raw_df)
-
-# --- Add a polished dark theme header / hero and KPIs ---
-st.markdown(
-    """
-    <style>
-    @import url('https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;700&display=swap');
-    .stApp { background: linear-gradient(180deg, #061426 0%, #07122a 50%, #0b0f1a 100%); color: #e6eef8; font-family: 'Poppins', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; }
-    .hero { padding: 20px; border-radius: 10px; background: linear-gradient(90deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01)); box-shadow: 0 10px 30px rgba(0,0,0,0.6); display:flex; align-items:center; gap:18px; }
-    .hero .logo { width:56px; height:56px; border-radius:10px; background: linear-gradient(45deg,#06bf9a,#0b69a3); display:flex; align-items:center; justify-content:center; color:#031a11; font-weight:700; font-size:20px; }
-    .hero h1 { margin: 0; color: #ffffff; font-size: 28px; }
-    .hero p { margin: 6px 0 0; color: #a8b6cc; }
-    .card { background: rgba(255,255,255,0.03); border-radius: 8px; padding: 14px; border: 1px solid rgba(255,255,255,0.06); box-shadow: 0 6px 18px rgba(0,0,0,0.6); color: #e6eef8; backdrop-filter: blur(6px); }
-    .metric-title { color: #9fb3d3; font-weight: 600; font-size:13px; }
-    .sidebar .stButton>button { background-color:#06bf9a; color:#031a11; }
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
-
-# set plotly look and color palette for dark theme
-px.defaults.template = "plotly_dark"
-COLOR_PALETTE = ['#00b894','#0984e3','#fdcb6e','#e17055','#6c5ce7']
-MODEL_DIR = "models"
-os.makedirs(MODEL_DIR, exist_ok=True)
-
-# Header style controls
-header_style = st.sidebar.selectbox('Header style', options=['Modern', 'Elegant', 'Classic'], index=0)
-header_size = st.sidebar.slider('Header size (px)', min_value=24, max_value=48, value=32)
-
-# Build header HTML with inline styles based on selection
-if header_style == 'Modern':
-    h_style = f"font-family: 'Segoe UI', Roboto, Arial, sans-serif; font-weight:700; font-size:{header_size}px; letter-spacing:1px; background:linear-gradient(90deg,#06bf9a,#0b69a3); -webkit-background-clip:text; color:transparent; text-shadow: 0 2px 10px rgba(6, 191, 154, 0.12);"
-elif header_style == 'Elegant':
-    h_style = f"font-family: Georgia, 'Times New Roman', serif; font-style:italic; font-weight:700; font-size:{header_size}px; color:#ffffff; text-shadow: 0 2px 8px rgba(0,0,0,0.6);"
-else:
-    h_style = f"font-family: 'Segoe UI', Roboto, Arial, sans-serif; font-variant:small-caps; letter-spacing:2px; font-size:{header_size}px; color:#ffffff; text-shadow: 0 1px 2px rgba(0,0,0,0.6);"
-
-subtitle_style = "color:#a8b6cc; margin:6px 0 0;"
-
-header_html = f"<div class='hero'><div class='logo'>CW</div><div><h1 style=\"{h_style}\">Credit Wise</h1><p style=\"{subtitle_style}\">Interactive loan approval explorer — analyze data, train models, and predict decisions with an advanced dark UI.</p></div></div>"
-
-st.markdown(header_html, unsafe_allow_html=True)
-
-# KPIs
-total = len(raw_df)
-approved_rate = raw_df['Loan_Approved'].mean() * 100
-avg_loan = raw_df['Loan_Amount'].median()
-avg_credit = raw_df['Credit_Score'].median()
-
-k1, k2, k3, k4 = st.columns(4)
-with k1:
-    st.markdown(f"<div class='card'><div class='metric-title'>Total Applicants</div><div style='font-size:20px;font-weight:700'>{total}</div></div>", unsafe_allow_html=True)
-with k2:
-    st.markdown(f"<div class='card'><div class='metric-title'>Approval Rate</div><div style='font-size:20px;font-weight:700'>{approved_rate:.1f}%</div></div>", unsafe_allow_html=True)
-with k3:
-    st.markdown(f"<div class='card'><div class='metric-title'>Median Loan</div><div style='font-size:20px;font-weight:700'>₹{avg_loan:,.0f}</div></div>", unsafe_allow_html=True)
-with k4:
-    st.markdown(f"<div class='card'><div class='metric-title'>Median Credit Score</div><div style='font-size:20px;font-weight:700'>{avg_credit:.0f}</div></div>", unsafe_allow_html=True)
-
-st.markdown("---")
-
-st.markdown("Explore the dataset or train a model to predict loan approval. Use the sidebar to switch pages.")
-
-page = st.sidebar.radio("Page", ["Explorer", "Model"])
-
-# Explorer page
-if page == "Explorer":
-    st.sidebar.header("Filters")
-    df = raw_df.copy()
-
-    employment = st.sidebar.multiselect("Employment Status", options=sorted(df['Employment_Status'].dropna().unique()), default=sorted(df['Employment_Status'].dropna().unique()))
-    area = st.sidebar.multiselect("Property Area", options=sorted(df['Property_Area'].dropna().unique()), default=sorted(df['Property_Area'].dropna().unique()))
-    purpose = st.sidebar.multiselect("Loan Purpose", options=sorted(df['Loan_Purpose'].dropna().unique()), default=sorted(df['Loan_Purpose'].dropna().unique()))
-    approved = st.sidebar.multiselect("Loan Approved", options=sorted(df['Loan_Approved'].dropna().unique()), default=sorted(df['Loan_Approved'].dropna().unique()))
-
-    # Numeric range filters
-    min_credit, max_credit = int(df['Credit_Score'].min(skipna=True)), int(df['Credit_Score'].max(skipna=True))
-    credit_range = st.sidebar.slider('Credit Score range', min_value=min_credit, max_value=max_credit, value=(min_credit, max_credit))
-
-    # Apply filters
-    mask = df['Employment_Status'].isin(employment) & df['Property_Area'].isin(area) & df['Loan_Purpose'].isin(purpose) & df['Loan_Approved'].isin(approved)
-    mask = mask & df['Credit_Score'].between(credit_range[0], credit_range[1])
-    filtered = df[mask]
-
-    st.markdown(f"**Rows:** {len(filtered)} (filtered) — **Columns:** {len(df.columns)}")
-
-    # Top row: data preview and summary
-    col1, col2 = st.columns([2, 1])
-    with col1:
-        st.subheader("Data preview")
-        st.dataframe(filtered.head(25), use_container_width=True)
-        st.download_button("Download filtered CSV", data=filtered.to_csv(index=False), file_name="loan_filtered.csv")
-
-    with col2:
-        st.subheader("Summary stats")
-        st.dataframe(filtered.select_dtypes('number').describe().round(2))
-        st.write("Missing values (by colu@mn):")
-        mv = filtered.isna().sum().sort_values(ascending=False)
-        st.dataframe(mv[mv>0])
-
-    st.markdown("---")
-
-    # Visualizations
-    st.subheader("Key Charts")
-
-    c1, c2 = st.columns(2)
-    with c1:
-        st.markdown("**Loan approval counts**")
-        fig = px.histogram(filtered, x='Loan_Approved', color='Loan_Approved', barnorm=None, title='Loan Approved vs Not', color_discrete_sequence=COLOR_PALETTE)
-        st.plotly_chart(fig, use_container_width=True)
-
-        st.markdown("**Applicant Income distribution**")
-        fig = px.histogram(filtered, x='Applicant_Income', nbins=50, marginal='box', title='Applicant Income', color_discrete_sequence=COLOR_PALETTE)
-        st.plotly_chart(fig, use_container_width=True)
-
-    with c2:
-        st.markdown("**Loan Amount distribution**")
-        fig = px.histogram(filtered, x='Loan_Amount', nbins=50, marginal='box', title='Loan Amount', color_discrete_sequence=COLOR_PALETTE)
-        st.plotly_chart(fig, use_container_width=True)
-
-    st.markdown("---")
-
-    r1, r2 = st.columns(2)
-    with r1:
-        st.markdown("**Credit Score vs Loan Amount (scatter)**")
-        fig = px.scatter(filtered, x='Credit_Score', y='Loan_Amount', color='Loan_Approved', hover_data=['Applicant_Income','Loan_Purpose'], title='Credit Score vs Loan Amount', color_discrete_sequence=COLOR_PALETTE)
-        st.plotly_chart(fig, use_container_width=True)
-
-    with r2:
-        st.markdown("**Loan Amount by Employment Status (box)**")
-        fig = px.box(filtered, x='Employment_Status', y='Loan_Amount', color='Loan_Approved', points='outliers', title='Loan Amount by Employment', color_discrete_sequence=COLOR_PALETTE)
-        st.plotly_chart(fig, use_container_width=True)
-
-    st.markdown("---")
-
-    st.subheader("Numeric correlation")
-    num = filtered.select_dtypes('number').drop(columns=['Applicant_ID'], errors='ignore')
-    if num.shape[1] >= 2:
-        corr = num.corr()
-        fig = go.Figure(data=go.Heatmap(z=corr.values, x=corr.columns, y=corr.columns, colorscale='Viridis'))
-        fig.update_layout(height=500, title='Correlation matrix')
-        st.plotly_chart(fig, use_container_width=True)
-    else:
-        st.write("Not enough numeric columns to show correlation matrix.")
-
-# Model page
-else:
-    st.sidebar.header("Model & Training")
-    st.subheader("Modeling: Train and predict loan approval")
-
-    df = raw_df.copy()
-    if 'Applicant_ID' in df.columns:
-        df = df.drop(columns=['Applicant_ID'])
-
-    num_cols, cat_cols = get_feature_lists(df)
-
-    st.markdown("**Data preview**")
-    st.dataframe(df.head(10))
-
-    st.markdown("---")
-
-    st.sidebar.subheader("Train / Test")
-    test_size = st.sidebar.slider('Test size', min_value=0.1, max_value=0.5, value=0.2, step=0.05)
-    random_state = st.sidebar.number_input('Random state', value=42, step=1)
-
-    st.sidebar.subheader("Model selection")
-    model_name = st.sidebar.radio('Model', options=['Logistic Regression', 'K-Nearest Neighbors', 'GaussianNB'])
-    if model_name == 'K-Nearest Neighbors':
-        n_neighbors = st.sidebar.slider('n_neighbors', min_value=1, max_value=25, value=5)
-    else:
-        n_neighbors = None
-
-    train_btn = st.sidebar.button('Train model')
-
-    # Train
-    if train_btn:
-        preproc = build_preprocessor(num_cols, cat_cols)
-        X = df.drop(columns=['Loan_Approved'])
-        y = df['Loan_Approved']
-        X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=test_size, random_state=int(random_state))
-
-        if model_name == 'Logistic Regression':
-            clf = LogisticRegression(max_iter=1000)
-        elif model_name == 'K-Nearest Neighbors':
-            clf = KNeighborsClassifier(n_neighbors=n_neighbors)
-        else:
-            clf = GaussianNB()
-
-        pipeline = Pipeline([
-            ('preproc', preproc),
-            ('clf', clf)
-        ])
-
-        with st.spinner('Training model...'):
-            pipeline.fit(X_train, y_train)
-
-        y_pred = pipeline.predict(X_test)
-
-        st.subheader('Evaluation')
-        acc = accuracy_score(y_test, y_pred)
-        prec = precision_score(y_test, y_pred, zero_division=0)
-        rec = recall_score(y_test, y_pred, zero_division=0)
-        f1 = f1_score(y_test, y_pred, zero_division=0)
-        m1, m2, m3, m4 = st.columns(4)
-        m1.metric('Accuracy', f"{acc:.3f}")
-        m2.metric('Precision', f"{prec:.3f}")
-        m3.metric('Recall', f"{rec:.3f}")
-        m4.metric('F1', f"{f1:.3f}")
-
-        cm = confusion_matrix(y_test, y_pred)
-        fig, ax = plt.subplots()
-        sns.heatmap(cm, annot=True, fmt='d', cmap='Blues', ax=ax)
-        ax.set_xlabel('Predicted')
-        ax.set_ylabel('Actual')
-        st.pyplot(fig)
-
-        st.subheader('Classification report')
-        st.text(classification_report(y_test, y_pred, zero_division=0))
-
-        st.success('Model trained — available for predictions on this page.')
-        st.session_state['pipeline'] = pipeline
-
-    else:
-        st.info('Train a model using the sidebar controls to enable prediction UI.')
-
-    st.markdown('---')
-
-    st.subheader('Saved models')
-    files = sorted(glob.glob(os.path.join(MODEL_DIR, '*.joblib')), reverse=True)
-    if files:
-        display_files = [os.path.basename(f) for f in files]
-        sel = st.selectbox('Choose a saved model', options=display_files)
-        col1, col2, col3 = st.columns([1,1,1])
-        with col1:
-            if st.button('Load selected model'):
-                pipeline_loaded = joblib.load(os.path.join(MODEL_DIR, sel))
-                st.session_state['pipeline'] = pipeline_loaded
-                st.success(f'Loaded {sel}')
-        with col2:
-            if st.button('Delete selected model'):
-                os.remove(os.path.join(MODEL_DIR, sel))
-                st.success(f'Deleted {sel}')
-                st.experimental_rerun()
-        with col3:
-            if st.button('Download selected model'):
-                with open(os.path.join(MODEL_DIR, sel), 'rb') as f:
-                    st.download_button('Download model', data=f, file_name=sel)
-    else:
-        st.info('No saved models found. Save one after training.')
-
-    st.markdown('---')
-    st.subheader('Prediction')
-
-    if 'pipeline' in st.session_state:
-        pipeline = st.session_state['pipeline']
-        st.markdown('Enter applicant details:')
-        input_data = {}
-        X_cols = df.drop(columns=['Loan_Approved']).columns
-        for c in X_cols:
-            if c in num_cols:
-                val = st.number_input(c, value=float(df[c].median()), format="%.2f")
-                input_data[c] = float(val)
-            else:
-                opts = df[c].dropna().unique().tolist()
-                default = opts[0] if opts else ''
-                val = st.selectbox(c, options=opts, index=0)
-                input_data[c] = val
-
-        predict_btn = st.button('Predict')
-        if predict_btn:
-            row = pd.DataFrame([input_data])
-            pred = pipeline.predict(row)[0]
-            proba = None
-            if hasattr(pipeline, 'predict_proba'):
-                proba = pipeline.predict_proba(row)[0][1]
-
-            st.write(f'Predicted: **{"Yes" if pred==1 else "No"}**')
-            if proba is not None:
-                st.write(f'Probability of approval: **{proba:.2f}**')
-    else:
-        st.warning('No trained model available. Please train one from the sidebar.')
-
-st.sidebar.markdown("---")
-st.sidebar.write("Built with Streamlit — run with `streamlit run app.py`")
-
-# Footer notes
-st.caption("Tip: switch between Explorer and Model pages using the sidebar, and train models to try predictions.")
+import numpy as np
+import pandas as pd
+from flask import Flask, jsonify, render_template, request
+from sklearn.impute import SimpleImputer
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import accuracy_score, f1_score, precision_score, recall_score
+from sklearn.model_selection import train_test_split
+from sklearn.naive_bayes import GaussianNB
+from sklearn.neighbors import KNeighborsClassifier
+from sklearn.preprocessing import LabelEncoder, OneHotEncoder, StandardScaler
+
+app = Flask(__name__)
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DATA_PATH = os.path.join(BASE_DIR, "loan_approval_data.csv")
+
+OHE_COLS = [
+    "Employment_Status",
+    "Marital_Status",
+    "Loan_Purpose",
+    "Property_Area",
+    "Gender",
+    "Employer_Category",
+]
+
+RADAR_BOUNDS = {
+    "Credit_Score": (550.0, 799.0, False),
+    "Applicant_Income": (2009.0, 19988.0, False),
+    "DTI_Ratio": (0.1, 0.6, True),
+    "Savings": (65.0, 19996.0, False),
+    "Collateral_Value": (36.0, 49954.0, False),
+    "Loan_Amount": (1015.0, 39995.0, True),
+}
+
+
+def load_and_train():
+    raw_df = pd.read_csv(DATA_PATH)
+    df_clean = raw_df.copy()
+
+    cat_cols = df_clean.select_dtypes(include=["object"]).columns
+    num_cols = df_clean.select_dtypes(include=["number"]).columns
+
+    df_clean[num_cols] = SimpleImputer(strategy="mean").fit_transform(df_clean[num_cols])
+    df_clean[cat_cols] = SimpleImputer(strategy="most_frequent").fit_transform(df_clean[cat_cols])
+
+    df_model = df_clean.drop("Applicant_ID", axis=1).copy()
+
+    le_edu = LabelEncoder()
+    df_model["Education_Level"] = le_edu.fit_transform(df_model["Education_Level"])
+
+    le_target = LabelEncoder()
+    df_model["Loan_Approved"] = le_target.fit_transform(df_model["Loan_Approved"])
+
+    ohe = OneHotEncoder(drop="first", sparse_output=False, handle_unknown="ignore")
+    encoded = ohe.fit_transform(df_model[OHE_COLS])
+    encoded_df = pd.DataFrame(
+        encoded,
+        columns=ohe.get_feature_names_out(OHE_COLS),
+        index=df_model.index,
+    )
+    df_model = pd.concat([df_model.drop(columns=OHE_COLS), encoded_df], axis=1)
+
+    df_model["DTI_Ratio_sq"] = df_model["DTI_Ratio"] ** 2
+    df_model["Credit_Score_sq"] = df_model["Credit_Score"] ** 2
+
+    X = df_model.drop(columns=["Loan_Approved", "Credit_Score", "DTI_Ratio"])
+    y = df_model["Loan_Approved"]
+    feature_columns = X.columns.tolist()
+
+    X_train, X_test, y_train, y_test = train_test_split(
+        X, y, test_size=0.2, random_state=42
+    )
+
+    scaler = StandardScaler()
+    X_train_scaled = scaler.fit_transform(X_train)
+    X_test_scaled = scaler.transform(X_test)
+
+    classifiers = {
+        "Naive Bayes": GaussianNB(),
+        "Logistic Regression": LogisticRegression(),
+        "KNN (k=5)": KNeighborsClassifier(n_neighbors=5),
+    }
+
+    models = {}
+    model_metrics = {}
+    for name, clf in classifiers.items():
+        clf.fit(X_train_scaled, y_train)
+        y_pred = clf.predict(X_test_scaled)
+        models[name] = clf
+        model_metrics[name] = {
+            "Accuracy": round(float(accuracy_score(y_test, y_pred)), 4),
+            "Precision": round(float(precision_score(y_test, y_pred)), 4),
+            "Recall": round(float(recall_score(y_test, y_pred)), 4),
+            "F1 Score": round(float(f1_score(y_test, y_pred)), 4),
+        }
+
+    return {
+        "raw_df": raw_df,
+        "df_clean": df_clean,
+        "le_edu": le_edu,
+        "ohe": ohe,
+        "scaler": scaler,
+        "feature_columns": feature_columns,
+        "models": models,
+        "model_metrics": model_metrics,
+    }
+
+
+STATE = load_and_train()
+
+
+def prepare_features(payload):
+    row = {
+        "Applicant_Income": float(payload["applicant_income"]),
+        "Coapplicant_Income": float(payload["coapplicant_income"]),
+        "Age": float(payload["age"]),
+        "Dependents": float(payload["dependents"]),
+        "Existing_Loans": float(payload["existing_loans"]),
+        "Savings": float(payload["savings"]),
+        "Collateral_Value": float(payload["collateral_value"]),
+        "Loan_Amount": float(payload["loan_amount"]),
+        "Loan_Term": float(payload["loan_term"]),
+        "Education_Level": STATE["le_edu"].transform([payload["education_level"]])[0],
+        "DTI_Ratio_sq": float(payload["dti_ratio"]) ** 2,
+        "Credit_Score_sq": float(payload["credit_score"]) ** 2,
+    }
+
+    cat_df = pd.DataFrame(
+        [
+            {
+                "Employment_Status": payload["employment_status"],
+                "Marital_Status": payload["marital_status"],
+                "Loan_Purpose": payload["loan_purpose"],
+                "Property_Area": payload["property_area"],
+                "Gender": payload["gender"],
+                "Employer_Category": payload["employer_category"],
+            }
+        ]
+    )
+    encoded = STATE["ohe"].transform(cat_df[OHE_COLS])
+    for col_name, val in zip(STATE["ohe"].get_feature_names_out(OHE_COLS), encoded[0]):
+        row[col_name] = float(val)
+
+    X_row = pd.DataFrame([row])[STATE["feature_columns"]]
+    return STATE["scaler"].transform(X_row)
+
+
+def predict_with_model(model_name, X_scaled):
+    clf = STATE["models"][model_name]
+    pred = int(clf.predict(X_scaled)[0])
+    proba = clf.predict_proba(X_scaled)[0]
+    rejected_prob = round(float(proba[0]) * 100, 2)
+    approved_prob = round(float(proba[1]) * 100, 2)
+    return pred, approved_prob, rejected_prob
+
+
+@app.route("/")
+def index():
+    return render_template("index.html")
+
+
+@app.route("/api/stats")
+def api_stats():
+    df = STATE["df_clean"]
+    total = int(len(df))
+    approved = int((df["Loan_Approved"] == "Yes").sum())
+    rejected = int((df["Loan_Approved"] == "No").sum())
+    approval_rate = round((approved / total) * 100, 1) if total else 0.0
+    return jsonify(
+        {
+            "total": total,
+            "approved": approved,
+            "rejected": rejected,
+            "approval_rate": approval_rate,
+            "features": int(len(df.columns)),
+        }
+    )
+
+
+@app.route("/api/analysis")
+def api_analysis():
+    df = STATE["df_clean"]
+
+    pie_counts = df["Loan_Approved"].value_counts()
+    pie_labels = ["No", "Yes"]
+    pie_values = [int(pie_counts.get(lbl, 0)) for lbl in pie_labels]
+
+    edu_counts = df["Education_Level"].value_counts()
+    emp_counts = df["Employment_Status"].value_counts()
+    purpose_counts = df["Loan_Purpose"].value_counts()
+
+    inc_counts, inc_edges = np.histogram(df["Applicant_Income"], bins=20)
+    cred_counts, cred_edges = np.histogram(df["Credit_Score"], bins=20)
+
+    inc_by_app = df.groupby("Loan_Approved")["Applicant_Income"].mean()
+    cred_by_app = df.groupby("Loan_Approved")["Credit_Score"].mean()
+
+    return jsonify(
+        {
+            "pie": {"labels": pie_labels, "values": pie_values},
+            "education": {
+                "labels": edu_counts.index.tolist(),
+                "values": [int(v) for v in edu_counts.values],
+            },
+            "employment": {
+                "labels": emp_counts.index.tolist(),
+                "values": [int(v) for v in emp_counts.values],
+            },
+            "loan_purpose": {
+                "labels": purpose_counts.index.tolist(),
+                "values": [int(v) for v in purpose_counts.values],
+            },
+            "income_hist": {
+                "labels": [f"{int(edge):,}" for edge in inc_edges[:-1]],
+                "values": [int(v) for v in inc_counts],
+            },
+            "credit_hist": {
+                "labels": [str(int(edge)) for edge in cred_edges[:-1]],
+                "values": [int(v) for v in cred_counts],
+            },
+            "income_by_approval": {
+                "labels": ["No", "Yes"],
+                "values": [round(float(inc_by_app.get(k, 0)), 0) for k in ["No", "Yes"]],
+            },
+            "credit_by_approval": {
+                "labels": ["No", "Yes"],
+                "values": [round(float(cred_by_app.get(k, 0)), 1) for k in ["No", "Yes"]],
+            },
+        }
+    )
+
+
+@app.route("/api/models")
+def api_models():
+    return jsonify(STATE["model_metrics"])
+
+
+@app.route("/api/radar_averages")
+def api_radar_averages():
+    df = STATE["df_clean"]
+    approved_df = df[df["Loan_Approved"] == "Yes"]
+    averages = []
+    for col, (low, high, invert) in RADAR_BOUNDS.items():
+        norm = ((approved_df[col] - low) / (high - low)).clip(0.0, 1.0)
+        if invert:
+            norm = 1.0 - norm
+        averages.append(round(float(norm.mean()), 4))
+    return jsonify({"averages": averages})
+
+
+@app.route("/api/random_sample")
+def api_random_sample():
+    row = STATE["df_clean"].sample(n=1).iloc[0]
+    return jsonify(
+        {
+            "applicant_income": int(round(row["Applicant_Income"])),
+            "coapplicant_income": int(round(row["Coapplicant_Income"])),
+            "credit_score": int(round(row["Credit_Score"])),
+            "dti_ratio": round(float(row["DTI_Ratio"]), 2),
+            "savings": int(round(row["Savings"])),
+            "collateral_value": int(round(row["Collateral_Value"])),
+            "age": int(round(row["Age"])),
+            "gender": str(row["Gender"]),
+            "marital_status": str(row["Marital_Status"]),
+            "dependents": int(round(row["Dependents"])),
+            "education_level": str(row["Education_Level"]),
+            "employment_status": str(row["Employment_Status"]),
+            "employer_category": str(row["Employer_Category"]),
+            "existing_loans": int(round(row["Existing_Loans"])),
+            "loan_amount": int(round(row["Loan_Amount"])),
+            "loan_term": int(round(row["Loan_Term"])),
+            "loan_purpose": str(row["Loan_Purpose"]),
+            "property_area": str(row["Property_Area"]),
+            "actual_label": str(row["Loan_Approved"]),
+        }
+    )
+
+
+@app.route("/api/predict", methods=["POST"])
+def api_predict():
+    try:
+        payload = request.get_json(force=True) or {}
+        X_scaled = prepare_features(payload)
+        pred, approved_prob, rejected_prob = predict_with_model("Naive Bayes", X_scaled)
+        return jsonify(
+            {
+                "prediction": pred,
+                "approved_prob": approved_prob,
+                "rejected_prob": rejected_prob,
+                "result_label": "APPROVED" if pred == 1 else "REJECTED",
+            }
+        )
+    except Exception as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
+@app.route("/api/predict_all", methods=["POST"])
+def api_predict_all():
+    try:
+        payload = request.get_json(force=True) or {}
+        X_scaled = prepare_features(payload)
+        results = {}
+        for name in ["Naive Bayes", "Logistic Regression", "KNN (k=5)"]:
+            pred, approved_prob, rejected_prob = predict_with_model(name, X_scaled)
+            results[name] = {
+                "prediction": pred,
+                "approved_prob": approved_prob,
+                "rejected_prob": rejected_prob,
+                "label": "APPROVED" if pred == 1 else "REJECTED",
+            }
+        return jsonify(results)
+    except Exception as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
+@app.route("/api/suggest", methods=["POST"])
+def api_suggest():
+    try:
+        payload = request.get_json(force=True) or {}
+        suggestions = []
+
+        # 1. Credit Score (higher is better)
+        cur_cs = int(round(float(payload["credit_score"])))
+        for cs in range(min(cur_cs + 5, 800), 800, 5):
+            test = dict(payload, credit_score=cs)
+            pred, _, _ = predict_with_model("Naive Bayes", prepare_features(test))
+            if pred == 1:
+                suggestions.append(
+                    {
+                        "icon": "📈",
+                        "field": "Credit Score",
+                        "current": cur_cs,
+                        "needed": cs,
+                        "change": f"Increase by {cs - cur_cs} points  ({cur_cs} → {cs})",
+                    }
+                )
+                break
+
+        # 2. DTI Ratio (lower is better)
+        cur_dti = round(float(payload["dti_ratio"]), 2)
+        dti = round(cur_dti - 0.02, 2)
+        while dti >= 0.10:
+            test = dict(payload, dti_ratio=dti)
+            pred, _, _ = predict_with_model("Naive Bayes", prepare_features(test))
+            if pred == 1:
+                suggestions.append(
+                    {
+                        "icon": "📉",
+                        "field": "DTI Ratio",
+                        "current": cur_dti,
+                        "needed": dti,
+                        "change": f"Reduce from {cur_dti:.2f} to {dti:.2f}",
+                    }
+                )
+                break
+            dti = round(dti - 0.02, 2)
+
+        # 3. Applicant Income (higher is better)
+        cur_inc = int(round(float(payload["applicant_income"])))
+        inc_step = max(500, int(round(cur_inc * 0.1)))
+        for inc in range(cur_inc + inc_step, 20001, inc_step):
+            inc_clamped = min(inc, 19988)
+            test = dict(payload, applicant_income=inc_clamped)
+            pred, _, _ = predict_with_model("Naive Bayes", prepare_features(test))
+            if pred == 1:
+                suggestions.append(
+                    {
+                        "icon": "💰",
+                        "field": "Applicant Income",
+                        "current": cur_inc,
+                        "needed": inc_clamped,
+                        "change": f"Increase to ₹{inc_clamped:,}  (+{inc_clamped - cur_inc:,})",
+                    }
+                )
+                break
+
+        # 4. Loan Amount (lower is better)
+        cur_loan = int(round(float(payload["loan_amount"])))
+        loan_step = max(500, int(round(cur_loan * 0.1)))
+        for loan in range(cur_loan - loan_step, 1000, -loan_step):
+            loan_clamped = max(loan, 1015)
+            test = dict(payload, loan_amount=loan_clamped)
+            pred, _, _ = predict_with_model("Naive Bayes", prepare_features(test))
+            if pred == 1:
+                suggestions.append(
+                    {
+                        "icon": "🏦",
+                        "field": "Loan Amount",
+                        "current": cur_loan,
+                        "needed": loan_clamped,
+                        "change": f"Reduce to ₹{loan_clamped:,}  (-{cur_loan - loan_clamped:,})",
+                    }
+                )
+                break
+
+        # 5. Savings (higher is better)
+        cur_sav = int(round(float(payload["savings"])))
+        for sav in range(cur_sav + 2000, 20001, 2000):
+            sav_clamped = min(sav, 19996)
+            test = dict(payload, savings=sav_clamped)
+            pred, _, _ = predict_with_model("Naive Bayes", prepare_features(test))
+            if pred == 1:
+                suggestions.append(
+                    {
+                        "icon": "💎",
+                        "field": "Savings",
+                        "current": cur_sav,
+                        "needed": sav_clamped,
+                        "change": f"Increase to ₹{sav_clamped:,}  (+{sav_clamped - cur_sav:,})",
+                    }
+                )
+                break
+
+        # 6. Collateral Value (higher is better)
+        cur_col = int(round(float(payload["collateral_value"])))
+        for col in range(cur_col + 5000, 50001, 5000):
+            col_clamped = min(col, 49954)
+            test = dict(payload, collateral_value=col_clamped)
+            pred, _, _ = predict_with_model("Naive Bayes", prepare_features(test))
+            if pred == 1:
+                suggestions.append(
+                    {
+                        "icon": "🏠",
+                        "field": "Collateral Value",
+                        "current": cur_col,
+                        "needed": col_clamped,
+                        "change": f"Increase to ₹{col_clamped:,}  (+{col_clamped - cur_col:,})",
+                    }
+                )
+                break
+
+        return jsonify({"suggestions": suggestions[:4]})
+    except Exception as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", 5000))
+    host = "0.0.0.0" if "PORT" in os.environ else "127.0.0.1"
+    app.run(host=host, port=port, debug=False)
